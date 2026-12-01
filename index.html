@@ -108,7 +108,16 @@ h2{margin-top:0}
           <input id="productName" placeholder="Product name">
           <input id="productPrice" type="number" min="0" step="0.01" placeholder="Price">
           <textarea id="productDetails" placeholder="Product details"></textarea>
-          <input id="productPhoto" placeholder="Photo URL (optional)">
+          <label for="productCamera"><strong>Take a product photo</strong></label>
+          <input id="productCamera" type="file" accept="image/*" capture="environment">
+          <label for="productFile"><strong>Or upload an existing photo</strong></label>
+          <input id="productFile" type="file" accept="image/*">
+          <input id="productPhoto" placeholder="Or paste a photo URL (optional)">
+          <div id="photoPreviewBox" class="hidden">
+            <p class="muted">Photo preview</p>
+            <img id="photoPreview" alt="Selected product preview" style="max-width:220px;max-height:180px;border-radius:9px;object-fit:contain">
+            <button type="button" class="secondary" onclick="clearProductPhoto()">Remove photo</button>
+          </div>
           <button onclick="addProduct()">Add product</button>
         </div>
       </div>
@@ -165,6 +174,9 @@ let customers=[];
 let orders=[];
 let transactions=[];
 let cart={};
+let selectedPhotoFile=null;
+let photoUploadFrame=null;
+let photoUploadForm=null;
 
 function api(action,params={}){
   return new Promise((resolve,reject)=>{
@@ -309,7 +321,8 @@ function renderManager(){
     <td><button class="danger" onclick="removeCustomer('${safe(c.id)}')">Delete</button></td></tr>`).join("")||"<tr><td colspan='4'>No customers yet</td></tr>";
   document.getElementById("balanceCustomer").innerHTML='<option value="">Choose customer</option>'+customers.map(c=>`<option value="${safe(c.id)}">${safe(c.username)}</option>`).join("");
   document.getElementById("managerProductList").innerHTML=products.map(p=>`
-    <div class="card"><strong>${safe(p.name)}</strong><p>${money(p.price)}</p>
+    <div class="card">${p.photo?`<img src="${safe(p.photo)}" alt="${safe(p.name)}" style="width:100%;max-width:220px;height:130px;object-fit:cover;border-radius:9px" onerror="this.style.display='none'">`:""}
+    <strong>${safe(p.name)}</strong><p>${money(p.price)}</p>
     <button class="danger" onclick="removeProduct('${safe(p.id)}')">Delete product</button></div>`).join("")||"<p>No products yet.</p>";
   document.getElementById("ordersList").innerHTML=orders.map(o=>`
     <div class="card"><strong>${safe(o.username||"Customer")}</strong><p>${safe(o.date||"")}</p>
@@ -343,15 +356,130 @@ async function adjustBalance(){
     await refreshData();
   }catch(e){showMessage(e.message,"error");}
 }
+function previewProductPhoto(file){
+  if(!file)return;
+  if(!file.type.startsWith("image/")){
+    showMessage("Please choose an image file.","error");
+    return;
+  }
+  selectedPhotoFile=file;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    document.getElementById("photoPreview").src=reader.result;
+    document.getElementById("photoPreviewBox").classList.remove("hidden");
+  };
+  reader.readAsDataURL(file);
+}
+function clearProductPhoto(){
+  selectedPhotoFile=null;
+  document.getElementById("productCamera").value="";
+  document.getElementById("productFile").value="";
+  document.getElementById("productPhoto").value="";
+  document.getElementById("photoPreview").removeAttribute("src");
+  document.getElementById("photoPreviewBox").classList.add("hidden");
+}
+document.getElementById("productCamera").addEventListener("change",e=>{
+  previewProductPhoto(e.target.files[0]);
+});
+document.getElementById("productFile").addEventListener("change",e=>{
+  previewProductPhoto(e.target.files[0]);
+});
+
+function fileAsCompressedJpeg(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error("Could not read that photo."));
+    reader.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error("That photo could not be opened."));
+      img.onload=()=>{
+        const maxSide=1200;
+        const scale=Math.min(1,maxSide/Math.max(img.width,img.height));
+        const canvas=document.createElement("canvas");
+        canvas.width=Math.max(1,Math.round(img.width*scale));
+        canvas.height=Math.max(1,Math.round(img.height*scale));
+        const ctx=canvas.getContext("2d");
+        ctx.drawImage(img,0,0,canvas.width,canvas.height);
+        const dataUrl=canvas.toDataURL("image/jpeg",0.78);
+        resolve({
+          base64:dataUrl.split(",")[1],
+          mimeType:"image/jpeg",
+          filename:(file.name||"product-photo").replace(/\.[^.]+$/,"")+".jpg"
+        });
+      };
+      img.src=reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function uploadProductPhoto(file){
+  return fileAsCompressedJpeg(file).then(payload=>new Promise((resolve,reject)=>{
+    const frameName="kmart_photo_frame_"+Date.now();
+    const frame=document.createElement("iframe");
+    frame.name=frameName;
+    frame.title="Photo upload";
+    frame.style.display="none";
+    const form=document.createElement("form");
+    form.method="POST";
+    form.action=API;
+    form.target=frameName;
+    form.enctype="application/x-www-form-urlencoded";
+    form.style.display="none";
+    const field=document.createElement("input");
+    field.type="hidden";
+    field.name="payload";
+    field.value=JSON.stringify(payload);
+    form.appendChild(field);
+    document.body.appendChild(frame);
+    document.body.appendChild(form);
+    photoUploadFrame=frame;
+    photoUploadForm=form;
+
+    let finished=false;
+    const cleanup=()=>{
+      if(finished)return;
+      finished=true;
+      window.removeEventListener("message",onMessage);
+      form.remove();
+      frame.remove();
+      photoUploadFrame=null;
+      photoUploadForm=null;
+    };
+    const timer=setTimeout(()=>{
+      cleanup();
+      reject(new Error("Photo upload timed out. Please try again."));
+    },60000);
+    const onMessage=(event)=>{
+      if(event.source!==frame.contentWindow)return;
+      const result=typeof event.data==="string"
+        ? (()=>{try{return JSON.parse(event.data)}catch(_){return null}})()
+        : event.data;
+      if(!result||typeof result.ok!=="boolean")return;
+      clearTimeout(timer);
+      cleanup();
+      if(result.ok&&result.url)resolve(result.url);
+      else reject(new Error(result.error||"Could not save the photo."));
+    };
+    window.addEventListener("message",onMessage);
+    form.submit();
+  }));
+}
+
 async function addProduct(){
   try{
     const name=document.getElementById("productName").value.trim();
     const price=document.getElementById("productPrice").value;
     const details=document.getElementById("productDetails").value.trim();
-    const photo=document.getElementById("productPhoto").value.trim();
+    let photo=document.getElementById("productPhoto").value.trim();
     if(!name||price==="")throw new Error("Enter a product name and price.");
+    if(selectedPhotoFile){
+      showMessage("Saving product photo to Google Drive...");
+      photo=await uploadProductPhoto(selectedPhotoFile);
+    }
     await api("addProduct",{pin:managerPin,name,price,details,photo});
     ["productName","productPrice","productDetails","productPhoto"].forEach(id=>document.getElementById(id).value="");
+    clearProductPhoto();
     showMessage("Product added!","success");
     await refreshData();
   }catch(e){showMessage(e.message,"error");}
