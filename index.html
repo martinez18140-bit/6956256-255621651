@@ -13,7 +13,7 @@
 <section id="customer" class="hidden"><div class="hero"><h1 id="hello"></h1><p>Store credit: <b class="balance" id="balance"></b></p></div><div class="tabs"><button class="on" onclick="cTab('shop',this)">Shop</button><button onclick="cTab('cart',this)">Cart <span id="count"></span></button><button onclick="cTab('orders',this)">My orders</button></div><div id="ccontent"></div></section>
 </main><div class="footer">K-Mart Shop · Shared demo store · No real payments</div>
 <script>
-const API="PASTE_YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE";
+const API="https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec";
 let role="",managerCode="",customer=null,customerPin="",cart={},managerData=null,customerData=null,tabM="customers",tabC="shop";
 const $=id=>document.getElementById(id), money=n=>"$"+Number(n||0).toFixed(2), esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function screen(id){["home","manager","customer"].forEach(x=>$(x).classList.toggle("hidden",x!==id));$("logout").classList.toggle("hidden",id==="home");$("who").textContent=id==="manager"?"Manager":id==="customer"?customer.name:""}
